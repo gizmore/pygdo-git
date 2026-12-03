@@ -1,4 +1,5 @@
 module_git = "Git"
+link_git_code = "GIT Code"
 git_provider_generic = "Generic Git remote"
 
 ############

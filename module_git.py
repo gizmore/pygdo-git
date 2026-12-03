@@ -9,6 +9,7 @@ from gdo.date.Time import Time
 from gdo.git.GDO_GitAbo import GDO_GitAbo
 from gdo.git.GDO_GitRepo import GDO_GitRepo
 from gdo.git.GDO_GitPullRequest import GDO_GitPullRequest
+from gdo.ui.GDT_Link import GDT_Link
 
 
 class module_git(GDO_Module):
@@ -34,6 +35,11 @@ class module_git(GDO_Module):
             GDO_GitAbo,
             GDO_GitPullRequest,
         ]
+
+    def gdo_init_sidebar(self, page):
+        user = Application.get_current_user()
+        if user and user.is_authenticated():
+            page._left_bar.add_field(GDT_Link('git_code').href(self.href('git_repos')).text('link_git_code'))
 
     ##########
     # Events #

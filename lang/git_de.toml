@@ -1,4 +1,5 @@
 module_git = "Git"
+link_git_code = "GIT Code"
 git_provider_generic = "Allgemeines Git-Remote"
 msg_git_update = "%s Update(s) für %s – %s von %s. %s Datei(en), +%s/-%s Zeilen."
 msg_git_pr_opened = "%s: neuer PR #%s %s – %s von %s."
