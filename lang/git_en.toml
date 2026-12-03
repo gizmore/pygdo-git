@@ -1,6 +1,16 @@
 module_git = "Git"
 link_git_code = "GIT Code"
 git_provider_generic = "Generic Git remote"
+mt_git_git_repos = "Git repositories"
+md_git_git_repos = "List the Git repositories this instance follows."
+repo_provider = "Git provider"
+repo_commit = "Latest commit"
+repo_commits = "Commits"
+repo_ready = "Checkout ready since"
+repo_checked = "Last checked"
+repo_changed = "Last changed"
+repo_pr_ready = "PR tracking since"
+watched = "Watched"
 
 ############
 # Announce #

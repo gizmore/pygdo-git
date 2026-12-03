@@ -48,11 +48,11 @@ class GDO_GitRepo(GDO):
 
     def gdo_columns(self) -> list[GDT]:
         return [
-            GDT_AutoInc('repo_id'),
-            GDT_Name('repo_name').unique().not_null(),
+            GDT_AutoInc('repo_id').label('id'),
+            GDT_Name('repo_name').unique().not_null().label('name'),
             # A Git remote is not necessarily a web URL: git@host:owner/repo.git
             # and ssh:// URLs are normal, supported repository locations.
-            GDT_String('repo_url').not_null().maxlen(1024),
+            GDT_String('repo_url').not_null().maxlen(1024).label('url'),
             GDT_GitProvider('repo_provider'),
             GDT_Char('repo_commit').maxlen(40),
             GDT_UInt('repo_commits').not_null().initial('0'),

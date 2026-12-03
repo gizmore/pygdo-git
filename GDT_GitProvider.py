@@ -1,4 +1,5 @@
 from gdo.base.Trans import t
+from gdo.base.Util import html
 from gdo.core.GDT_Enum import GDT_Enum
 
 
@@ -23,3 +24,8 @@ class GDT_GitProvider(GDT_Enum):
             self.GITEA: 'Gitea / Forgejo / Codeberg',
             self.BITBUCKET: 'Bitbucket',
         }
+
+    def render_cell(self) -> str:
+        if self.get_val() == self.GENERIC:
+            return html(t('git_provider_generic'))
+        return super().render_cell()
