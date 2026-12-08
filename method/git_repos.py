@@ -53,7 +53,7 @@ class git_repos(MethodQueryTable):
 
     def gdo_table_headers(self) -> list[GDT]:
         return [GDT_RepoURLCell('repo_url').label('url') if field.get_name() == 'repo_url' else field
-                for field in super().gdo_table_headers()]
+                for field in super().gdo_table_headers() if not field.is_hidden()]
 
     def gdo_table_query(self) -> Query:
         query = super().gdo_table_query()

@@ -54,7 +54,7 @@ class GDO_GitAbo(GDO):
     async def announce(self, repo: GDO_GitRepo, update: GDT_RepoUpdate):
         commit = update._commit
         author = commit.author_name if hasattr(commit, 'author_name') else commit.author.name
-        args = [update._added, repo.get_commit_url(), commit.message.strip(), author,
+        args = [update._added, repo.get_commit_url(getattr(commit, 'hash', None)), commit.message.strip(), author,
                 update._files, update._insertions, update._deletions]
         for abo in self.get_repo_abos(repo):
             if chan := abo.get_channel():
@@ -83,3 +83,14 @@ class GDO_GitAbo(GDO):
                 await channel.send(tiso(channel.get_lang_iso(), 'msg_git_pr_opened', args))
             elif user := abo.get_user():
                 await user.send('msg_git_pr_opened', args)
+
+    async def announce_new_branches(self, repo: GDO_GitRepo, branches: tuple[str, ...]):
+        summary = ', '.join(branches[:8])
+        if len(branches) > 8:
+            summary += f' (+{len(branches) - 8})'
+        args = (repo.render_name(), summary)
+        for abo in self.get_repo_abos(repo):
+            if channel := abo.get_channel():
+                await channel.send(tiso(channel.get_lang_iso(), 'msg_git_branches_added', args))
+            elif user := abo.get_user():
+                await user.send('msg_git_branches_added', args)

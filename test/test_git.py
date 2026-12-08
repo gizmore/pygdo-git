@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from gdo.base.Application import Application
 from gdo.base.ModuleLoader import ModuleLoader
 from gdo.base.Util import module_enabled
+from gdo.date.Time import Time
 from gdotest.TestUtil import reinstall_module, GDOTestCase
 from gdo.git.GDO_GitRepo import GDO_GitRepo
 from gdo.git.GDT_GitProvider import GDT_GitProvider
@@ -56,7 +57,8 @@ class GitTest(GDOTestCase):
         }]
         with patch('gdo.git.GDO_GitRepo.urlopen', side_effect=[api_response(first), api_response(second)]):
             self.assertEqual([], repo.check_pull_requests())
-            created = repo.check_pull_requests()
+            with patch.object(Application, 'TIME', Application.TIME + Time.ONE_HOUR + 1):
+                created = repo.check_pull_requests()
         self.assertEqual(1, len(created))
         self.assertEqual(2, created[0].gdo_val('gpr_number'))
 

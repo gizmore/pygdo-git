@@ -1,3 +1,4 @@
+import json
 import os
 
 import asgiref.sync
@@ -65,12 +66,13 @@ class git_add(Method):
             if not reused_checkout:
                 Files.create_dir(path)
                 checkout = await asgiref.sync.SyncToAsync(git.Repo.clone_from)(url, path)
-            # Baseline the clone: only commits received after git.add should
-            # be announced by the polling timer.
+            # Baseline remote refs, not a possibly diverged local checkout.
+            heads = GDO_GitRepo.remote_heads(checkout)
             repo.save_vals({
                 'repo_ready': Time.get_date(),
-                'repo_commit': str(checkout.head.commit.hexsha),
-                'repo_commits': sum(1 for _ in checkout.iter_commits()),
+                'repo_commit': GDO_GitRepo.remote_head(checkout, heads),
+                'repo_heads': json.dumps(heads, separators=(',', ':'), sort_keys=True),
+                'repo_commits': int(checkout.git.rev_list('--count', *heads.values())) if heads else 0,
             })
             self.subscribe_current_target(repo)
             return self.reply('msg_cloned_repo', (repo.render_name(), html(url), path))

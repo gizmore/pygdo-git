@@ -3,11 +3,12 @@ import json
 import asyncio
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from urllib.error import URLError, HTTPError
 from urllib.request import Request, urlopen
 
 import git
-from git import Repo, InvalidGitRepositoryError, NoSuchPathError
+from git import GitCommandError, Repo, InvalidGitRepositoryError, NoSuchPathError
 
 from gdo.base.Application import Application
 from gdo.base.GDO import GDO
@@ -26,12 +27,14 @@ from gdo.date.Time import Time
 from gdo.git.GDT_RepoUpdate import GDT_RepoUpdate
 from gdo.git.GDT_GitProvider import GDT_GitProvider
 from gdo.core.GDT_String import GDT_String
+from gdo.core.GDT_Text import GDT_Text
 
 
 @dataclass(frozen=True)
 class GitCommitInfo:
     message: str
     author_name: str
+    hash: str
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,14 @@ class GitRepoScan:
     files: int
     insertions: int
     deletions: int
+    heads: dict[str, str]
+    new_branches: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GitPollUpdate:
+    commits: GDT_RepoUpdate | None
+    new_branches: tuple[str, ...]
 
 
 class GDO_GitRepo(GDO):
@@ -55,11 +66,13 @@ class GDO_GitRepo(GDO):
             GDT_String('repo_url').not_null().maxlen(1024).label('url'),
             GDT_GitProvider('repo_provider'),
             GDT_Char('repo_commit').maxlen(40),
+            GDT_Text('repo_heads').maxlen(16777215).hidden().writable(False),
             GDT_UInt('repo_commits').not_null().initial('0'),
             GDT_Timestamp('repo_ready'),
             GDT_Timestamp('repo_checked'),
             GDT_Timestamp('repo_changed'),
             GDT_Timestamp('repo_pr_ready'),
+            GDT_Timestamp('repo_pr_checked').hidden().writable(False),
             GDT_Created('repo_created'),
             GDT_Creator('repo_creator'),
         ]
@@ -122,7 +135,7 @@ class GDO_GitRepo(GDO):
 
     def get_commit_url(self, commit: str | None = None) -> str:
         commit = commit or self.get_commit_hash()
-        if not (base := self.get_web_url()):
+        if not commit or not (base := self.get_web_url()):
             return ''
         if self.get_provider() == GDT_GitProvider.GITLAB:
             return f'{base}/-/commit/{commit}'
@@ -151,12 +164,10 @@ class GDO_GitRepo(GDO):
         if self.get_provider() != GDT_GitProvider.GITHUB:
             return False
         # The regular Git poll is intentionally frequent so commits appear
-        # quickly.  GitHub's unauthenticated REST quota is not.  Reuse the
-        # readiness timestamp as the last successful PR scan and keep this
-        # API request to an hourly cadence.
-        if (last_checked := self.gdo_val('repo_pr_ready')) and \
-                Time.get_time(last_checked) > Application.TIME - Time.ONE_HOUR:
-            return False
+        # quickly. GitHub's unauthenticated REST quota is not.
+        if last_checked := self.gdo_val('repo_pr_checked') or self.gdo_val('repo_pr_ready'):
+            checked_at = datetime.fromisoformat(last_checked).replace(tzinfo=timezone.utc).timestamp()
+            return checked_at <= Application.TIME - Time.ONE_HOUR
         return True
 
     def _fetch_pull_requests(self) -> list:
@@ -187,14 +198,15 @@ class GDO_GitRepo(GDO):
                 pull = GDO_GitPullRequest.blank(values).insert()
                 if not baseline:
                     created.append(pull)
-        self.save_val('repo_pr_ready', Time.get_date())
+        now = Time.get_date()
+        self.save_vals({'repo_pr_checked': now, 'repo_pr_ready': self.gdo_val('repo_pr_ready') or now})
         return created
 
     def _pull_request_error(self, error: Exception) -> list:
         # A forge API outage must not stop ordinary Git polling. A rate limit
         # is also an outage for this optional watcher; defer retrying it.
         Logger.warning(f"Cannot check pull requests for {self.render_name()}: {error}")
-        self.save_val('repo_pr_ready', Time.get_date())
+        self.save_val('repo_pr_checked', Time.get_date())
         return []
 
     def check_pull_requests(self) -> list:
@@ -227,13 +239,14 @@ class GDO_GitRepo(GDO):
     #########
     # Check #
     #########
-    async def check_repo(self) -> GDT_RepoUpdate:
+    async def check_repo(self) -> GitPollUpdate:
         try:
             if not self.get_repo():
                 await asyncio.to_thread(self.restore_missing_checkout, self.get_path(), self.get_url())
 
-            old_hash = self.gdo_val('repo_commit')
-            scan = await asyncio.to_thread(self._pull_and_scan, self.get_path(), old_hash)
+            saved = self.gdo_val('repo_heads')
+            previous = json.loads(saved) if saved is not None else None
+            scan = await asyncio.to_thread(self._fetch_and_scan, self.get_path(), previous)
         except Exception:
             # A broken or inaccessible checkout must not monopolize the
             # single-repository polling turn. The next oldest repo can then
@@ -241,15 +254,15 @@ class GDO_GitRepo(GDO):
             self.save_val('repo_checked', Time.get_date())
             raise
         self.save_vals({
-            'repo_changed': Time.get_date() if scan.commit else self.gdo_val('repo_changed'),
-            'repo_commit': scan.commit_hash,
+            'repo_changed': Time.get_date() if scan.commit or scan.new_branches else self.gdo_val('repo_changed'),
+            'repo_commit': scan.commit_hash or None,
+            'repo_heads': json.dumps(scan.heads, separators=(',', ':'), sort_keys=True),
             'repo_commits': self.gdo_value('repo_commits') + scan.count,
             'repo_checked': Time.get_date(),
         })
-        if not scan.commit:
-            return None
-        return GDT_RepoUpdate().commit(scan.commit).added(scan.count).stats(
-            scan.files, scan.insertions, scan.deletions)
+        commits = (GDT_RepoUpdate().commit(scan.commit).added(scan.count).stats(
+            scan.files, scan.insertions, scan.deletions) if scan.commit else None)
+        return GitPollUpdate(commits, scan.new_branches)
 
     @staticmethod
     def restore_missing_checkout(path: str, url: str) -> None:
@@ -267,27 +280,78 @@ class GDO_GitRepo(GDO):
         git.Repo.clone_from(url, path)
 
     @staticmethod
-    def _pull_and_scan(path: str, last_hash: str) -> 'GitRepoScan':
-        """Perform blocking GitPython work outside the connector event loop."""
+    def remote_heads(repo: Repo) -> dict[str, str]:
+        """Only actual origin branches, not local HEAD or the origin/HEAD alias."""
+        prefix = 'refs/remotes/origin/'
+        heads = {}
+        output = repo.git.for_each_ref('--format=%(refname) %(objectname) %(symref)', prefix)
+        for line in output.splitlines():
+            ref, sha, *symbolic = line.split()
+            if not symbolic:
+                heads[ref.removeprefix(prefix)] = sha
+        return heads
+
+    @staticmethod
+    def remote_head(repo: Repo, heads: dict[str, str]) -> str | None:
+        if not heads:
+            return None
+        try:
+            name = repo.git.symbolic_ref('refs/remotes/origin/HEAD').removeprefix('refs/remotes/origin/')
+        except GitCommandError:
+            name = None
+        if name not in heads:
+            for name in ('main', 'master', *sorted(heads)):
+                if name in heads:
+                    break
+        return heads[name]
+
+    @staticmethod
+    def _is_ancestor(repo: Repo, old: str, new: str) -> bool:
+        try:
+            repo.git.merge_base('--is-ancestor', old, new)
+            return True
+        except GitCommandError as error:
+            if error.status != 1:
+                raise
+            return False
+
+    @staticmethod
+    def _fetch_and_scan(path: str, previous: dict[str, str] | None) -> 'GitRepoScan':
+        """Fetch origin without touching the index, checkout, or local branches."""
         GDO_GitRepo.ensure_safe_directory(path)
         repo = git.Repo(path)
-        repo.remotes.origin.pull()
+        repo.git.fetch('--prune', '--no-tags', 'origin', '+refs/heads/*:refs/remotes/origin/*')
+        heads = GDO_GitRepo.remote_heads(repo)
+        default = GDO_GitRepo.remote_head(repo, heads)
+        if previous and previous != heads:
+            try:
+                repo.git.rev_list('--no-walk', *sorted(set(previous.values())))
+            except GitCommandError:
+                # A restored clone may lack old objects. Quietly baseline it
+                # instead of replaying the repository's entire history.
+                previous = None
+        new_branches = tuple(sorted(heads.keys() - previous.keys())) if previous is not None else ()
+        # A non-fast-forward move gets a new baseline, not a replay of the
+        # replacement history. True advances on other branches still count.
+        tips = {sha for name, sha in heads.items()
+                if previous is not None and sha != previous.get(name)
+                and (name not in previous or GDO_GitRepo._is_ancestor(repo, previous[name], sha))}
+        exclusions = {f'^{sha}' for sha in (previous or {}).values()}
         count = insertions = deletions = 0
         changed_files = set()
         latest = None
-        commit_hash = last_hash
-        for commit in repo.iter_commits():
-            if str(commit.hexsha) == last_hash:
-                break
-            count += 1
-            stats = commit.stats
-            changed_files.update(stats.files.keys())
-            insertions += stats.total.get('insertions', 0)
-            deletions += stats.total.get('deletions', 0)
-            if latest is None:
-                latest = GitCommitInfo(commit.message, commit.author.name)
-                commit_hash = str(commit.hexsha)
-        return GitRepoScan(latest, commit_hash, count, len(changed_files), insertions, deletions)
+        if tips:
+            # One revision walk deduplicates commits present on multiple branches.
+            for commit in repo.iter_commits([*sorted(tips), *sorted(exclusions)]):
+                count += 1
+                stats = commit.stats
+                changed_files.update(stats.files)
+                insertions += stats.total.get('insertions', 0)
+                deletions += stats.total.get('deletions', 0)
+                if latest is None:
+                    latest = GitCommitInfo(commit.message, commit.author.name, str(commit.hexsha))
+        return GitRepoScan(latest, default or '', count, len(changed_files),
+                           insertions, deletions, heads, new_branches)
 
     @staticmethod
     def ensure_safe_directory(path: str) -> None:

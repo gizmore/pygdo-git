@@ -1,9 +1,11 @@
 import os
+from git import GitCommandError
 
 from gdo.base.Application import Application
 from gdo.base.GDO_Module import GDO_Module
 from gdo.base.GDT import GDT
 from gdo.base.GDO import GDO
+from gdo.base.Logger import Logger
 from gdo.date.GDT_Duration import GDT_Duration
 from gdo.date.Time import Time
 from gdo.git.GDO_GitAbo import GDO_GitAbo
@@ -67,8 +69,15 @@ class module_git(GDO_Module):
                 return
             cut = Time.get_date(Application.TIME - sleep)
             if repo := GDO_GitRepo.table().select().where(f"repo_ready IS NOT NULL AND repo_checked < '{cut}'").order('repo_checked').first().exec().fetch_object():
-                if update := await repo.check_repo():
-                    await GDO_GitAbo.table().announce(repo, update)
+                try:
+                    update = await repo.check_repo()
+                except (GitCommandError, OSError, ValueError) as error:
+                    Logger.warning(f'Cannot fetch Git activity for {repo.render_name()}: {type(error).__name__}')
+                else:
+                    if update.commits:
+                        await GDO_GitAbo.table().announce(repo, update.commits)
+                    if update.new_branches:
+                        await GDO_GitAbo.table().announce_new_branches(repo, update.new_branches)
                 for pull in await repo.check_pull_requests_async():
                     await GDO_GitAbo.table().announce_pull_request(repo, pull)
 

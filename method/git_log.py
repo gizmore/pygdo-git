@@ -6,7 +6,7 @@ from gdo.git.GDO_GitRepo import GDO_GitRepo
 
 
 class git_log(Method):
-    """Show the local Git history; works as a web page and in chat."""
+    """Show the last tracked remote default-branch history."""
 
     def gdo_method_hidden(self) -> bool:
         return True
@@ -24,12 +24,12 @@ class git_log(Method):
     def gdo_execute(self) -> GDT:
         repo = self.param_value('repo')
         local = repo.get_repo()
-        if not local:
+        head = repo.get_commit_hash()
+        if not local or not head:
             return self.reply('msg_git_not_ready', (repo.render_name(),))
-        link_base = repo.get_commit_url().rsplit('/commit/', 1)[0] if repo.get_commit_url() else ''
         lines = []
-        for commit in list(local.iter_commits())[:self.param_value('limit')]:
+        for commit in local.iter_commits(head, max_count=self.param_value('limit')):
             sha = str(commit.hexsha)
-            link = f'{link_base}/commit/{sha}' if link_base else sha[:10]
+            link = repo.get_commit_url(sha) or sha[:10]
             lines.append(f'{sha[:10]} {commit.author.name}: {commit.message.strip()} {link}')
         return self.reply('msg_git_log', (repo.render_name(), '\n'.join(lines) or '-'))
